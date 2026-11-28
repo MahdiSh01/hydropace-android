@@ -1,26 +1,22 @@
-/*
- * Copyright (C) 2023 The Android Open Source Project
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
 package com.example.happybirthday
 
 import android.content.Context
-import androidx.compose.runtime.Composable
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.glance.Button
 import androidx.glance.ButtonDefaults
 import androidx.glance.GlanceId
@@ -28,29 +24,108 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.ImageProvider
 import androidx.glance.LocalSize
-import androidx.glance.action.clickable
+import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.components.CircleIconButton
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.background
 import androidx.glance.currentState
-import androidx.glance.layout.Alignment
+import androidx.glance.layout.Alignment as GlanceAlignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxSize as glanceFillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
-import androidx.glance.layout.padding
+import androidx.glance.layout.padding as glancePadding
 import androidx.glance.layout.width
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
-import androidx.glance.text.Text
+import androidx.glance.text.Text as GlanceText
 import androidx.glance.text.TextStyle
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("HydroPace installed! Long-press your home screen -> Widgets -> HydroPace to add it.")
+                    }
+                }
+            }
+        }
+    }
+}
+
+object HydrationKeys {
+    val CURRENT_ML = intPreferencesKey("current_ml")
+    val GOAL_ML = intPreferencesKey("goal_ml")
+    val CURRENT_STEPS = intPreferencesKey("current_steps")
+    val STEP_GOAL = intPreferencesKey("step_goal")
+    val QUICK_ADD_ML = intPreferencesKey("quick_add_ml")
+    val LAST_ADDED_ML = intPreferencesKey("last_added_ml")
+}
+
+class AddHydrationCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
+            prefs.toMutablePreferences().apply {
+                val add = this[HydrationKeys.QUICK_ADD_ML] ?: HydroPaceWidget.DEFAULT_QUICK_ADD_ML
+                val current = this[HydrationKeys.CURRENT_ML] ?: 0
+                this[HydrationKeys.CURRENT_ML] = current + add
+                this[HydrationKeys.LAST_ADDED_ML] = add
+            }
+        }
+        HydroPaceWidget().update(context, glanceId)
+    }
+}
+
+class UndoHydrationCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
+            prefs.toMutablePreferences().apply {
+                val last = this[HydrationKeys.LAST_ADDED_ML] ?: 0
+                val current = this[HydrationKeys.CURRENT_ML] ?: 0
+                this[HydrationKeys.CURRENT_ML] = (current - last).coerceAtLeast(0)
+                this[HydrationKeys.LAST_ADDED_ML] = 0
+            }
+        }
+        HydroPaceWidget().update(context, glanceId)
+    }
+}
+
+class OpenGoalSettingsCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        // Cycles quick-add amount between 250 ml, 500 ml, and 800 ml on tap
+        updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
+            prefs.toMutablePreferences().apply {
+                val currentQuick = this[HydrationKeys.QUICK_ADD_ML] ?: HydroPaceWidget.DEFAULT_QUICK_ADD_ML
+                this[HydrationKeys.QUICK_ADD_ML] = when (currentQuick) {
+                    250 -> 500
+                    500 -> 800
+                    else -> 250
+                }
+            }
+        }
+        HydroPaceWidget().update(context, glanceId)
+    }
+}
+
+class HydroPaceWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = HydroPaceWidget()
+}
 
 class HydroPaceWidget : GlanceAppWidget() {
 
@@ -72,8 +147,6 @@ class HydroPaceWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent {
-            // Inherits Android 12+ Material You Dynamic Color automatically
-            // Fallback seed palette: Coastal Mist (#35699E)
             GlanceTheme {
                 val prefs = currentState<Preferences>()
                 val hydrationMl = prefs[HydrationKeys.CURRENT_ML] ?: 0
@@ -86,10 +159,10 @@ class HydroPaceWidget : GlanceAppWidget() {
                 val size = LocalSize.current
                 when {
                     size.height < 100.dp -> CompactBarWidget(
-                        hydrationMl, hydrationGoal, steps, stepGoal, quickAddMl, canUndo
+                        hydrationMl, hydrationGoal, steps, stepGoal, quickAddMl
                     )
                     size.width < 220.dp -> SquareTileWidget(
-                        hydrationMl, hydrationGoal, steps, stepGoal, quickAddMl, canUndo
+                        hydrationMl, hydrationGoal, steps, stepGoal, quickAddMl
                     )
                     else -> StandardGlanceWidget(
                         hydrationMl, hydrationGoal, steps, stepGoal, quickAddMl, canUndo
@@ -100,7 +173,7 @@ class HydroPaceWidget : GlanceAppWidget() {
     }
 }
 
-@Composable
+@androidx.compose.runtime.Composable
 private fun StandardGlanceWidget(
     hydrationMl: Int,
     hydrationGoal: Int,
@@ -114,18 +187,17 @@ private fun StandardGlanceWidget(
 
     Column(
         modifier = GlanceModifier
-            .fillMaxSize()
+            .glanceFillMaxSize()
             .cornerRadius(28.dp)
             .background(GlanceTheme.colors.widgetBackground)
-            .padding(16.dp)
+            .glancePadding(16.dp)
     ) {
-        // Header: Today's Hydration + Undo + Goal Settings
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = GlanceAlignment.CenterVertically
         ) {
             Column(modifier = GlanceModifier.defaultWeight()) {
-                Text(
+                GlanceText(
                     text = "Hydration",
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurfaceVariant,
@@ -133,8 +205,8 @@ private fun StandardGlanceWidget(
                         fontWeight = FontWeight.Medium
                     )
                 )
-                Text(
-                    text = "${hydrationMl} / ${hydrationGoal} ml",
+                GlanceText(
+                    text = "$hydrationMl / $hydrationGoal ml",
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurface,
                         fontSize = 20.sp,
@@ -165,7 +237,6 @@ private fun StandardGlanceWidget(
 
         Spacer(modifier = GlanceModifier.height(10.dp))
 
-        // Hydration Progress Bar
         LinearProgressIndicator(
             progress = waterProgress,
             modifier = GlanceModifier
@@ -178,12 +249,11 @@ private fun StandardGlanceWidget(
 
         Spacer(modifier = GlanceModifier.height(12.dp))
 
-        // Daily Step Goal Row + Bar
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = GlanceAlignment.CenterVertically
         ) {
-            Text(
+            GlanceText(
                 text = "Steps",
                 style = TextStyle(
                     color = GlanceTheme.colors.onSurfaceVariant,
@@ -192,7 +262,7 @@ private fun StandardGlanceWidget(
                 )
             )
             Spacer(modifier = GlanceModifier.defaultWeight())
-            Text(
+            GlanceText(
                 text = "${"%,d".format(steps)} / ${"%,d".format(stepGoal)}",
                 style = TextStyle(
                     color = GlanceTheme.colors.onSurface,
@@ -216,9 +286,8 @@ private fun StandardGlanceWidget(
 
         Spacer(modifier = GlanceModifier.defaultWeight())
 
-        // Prominent Quick +800 ml Action
         Button(
-            text = "+${quickAddMl} ml",
+            text = "+$quickAddMl ml",
             onClick = actionRunCallback<AddHydrationCallback>(),
             modifier = GlanceModifier
                 .fillMaxWidth()
@@ -232,29 +301,28 @@ private fun StandardGlanceWidget(
     }
 }
 
-@Composable
+@androidx.compose.runtime.Composable
 private fun CompactBarWidget(
     hydrationMl: Int,
     hydrationGoal: Int,
     steps: Int,
     stepGoal: Int,
-    quickAddMl: Int,
-    canUndo: Boolean
+    quickAddMl: Int
 ) {
     val waterProgress = (hydrationMl.toFloat() / hydrationGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
     val stepProgress = (steps.toFloat() / stepGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
 
     Row(
         modifier = GlanceModifier
-            .fillMaxSize()
+            .glanceFillMaxSize()
             .cornerRadius(24.dp)
             .background(GlanceTheme.colors.widgetBackground)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .glancePadding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = GlanceAlignment.CenterVertically
     ) {
         Column(modifier = GlanceModifier.defaultWeight()) {
-            Text(
-                text = "${hydrationMl} ml · ${"%,d".format(steps)} steps",
+            GlanceText(
+                text = "$hydrationMl ml · ${"%,d".format(steps)} steps",
                 style = TextStyle(
                     color = GlanceTheme.colors.onSurface,
                     fontSize = 13.sp,
@@ -278,7 +346,7 @@ private fun CompactBarWidget(
         }
         Spacer(modifier = GlanceModifier.width(10.dp))
         Button(
-            text = "+${quickAddMl} ml",
+            text = "+$quickAddMl ml",
             onClick = actionRunCallback<AddHydrationCallback>(),
             colors = ButtonDefaults.buttonColors(
                 backgroundColor = GlanceTheme.colors.primary,
@@ -288,27 +356,26 @@ private fun CompactBarWidget(
     }
 }
 
-@Composable
+@androidx.compose.runtime.Composable
 private fun SquareTileWidget(
     hydrationMl: Int,
     hydrationGoal: Int,
     steps: Int,
     stepGoal: Int,
-    quickAddMl: Int,
-    canUndo: Boolean
+    quickAddMl: Int
 ) {
     val waterProgress = (hydrationMl.toFloat() / hydrationGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
     val stepProgress = (steps.toFloat() / stepGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
 
     Column(
         modifier = GlanceModifier
-            .fillMaxSize()
+            .glanceFillMaxSize()
             .cornerRadius(28.dp)
             .background(GlanceTheme.colors.widgetBackground)
-            .padding(14.dp)
+            .glancePadding(14.dp)
     ) {
-        Text(
-            text = "${hydrationMl} ml",
+        GlanceText(
+            text = "$hydrationMl ml",
             style = TextStyle(
                 color = GlanceTheme.colors.onSurface,
                 fontSize = 18.sp,
@@ -323,7 +390,7 @@ private fun SquareTileWidget(
             backgroundColor = GlanceTheme.colors.primaryContainer
         )
         Spacer(modifier = GlanceModifier.height(8.dp))
-        Text(
+        GlanceText(
             text = "${"%,d".format(steps)} / ${"%,d".format(stepGoal)} steps",
             style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp)
         )
@@ -336,7 +403,7 @@ private fun SquareTileWidget(
         )
         Spacer(modifier = GlanceModifier.defaultWeight())
         Button(
-            text = "+${quickAddMl} ml",
+            text = "+$quickAddMl ml",
             onClick = actionRunCallback<AddHydrationCallback>(),
             modifier = GlanceModifier.fillMaxWidth().height(40.dp).cornerRadius(20.dp),
             colors = ButtonDefaults.buttonColors(
