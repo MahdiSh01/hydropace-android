@@ -15,8 +15,6 @@
  */
 package com.example.happybirthday
 
-package com.hydropace.widget
-
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.DpSize
